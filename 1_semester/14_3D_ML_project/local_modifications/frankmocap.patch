@@ -1,0 +1,387 @@
+diff --git a/handmocap/hand_bbox_detector.py b/handmocap/hand_bbox_detector.py
+index 2aac9a8..341eed0 100644
+--- a/handmocap/hand_bbox_detector.py
++++ b/handmocap/hand_bbox_detector.py
+@@ -29,11 +29,11 @@ hand_object_detector_path = './detectors/hand_object_detector'
+ sys.path.append(hand_object_detector_path)
+ from model.utils.config import cfg as cfgg
+ 
+-from detectors.hand_object_detector.lib.model.rpn.bbox_transform import clip_boxes
+-from detectors.hand_object_detector.lib.model.roi_layers import nms # might raise segmentation fault at the end of program
+-from detectors.hand_object_detector.lib.model.rpn.bbox_transform import bbox_transform_inv
+-from detectors.hand_object_detector.lib.model.utils.blob import im_list_to_blob
+-from detectors.hand_object_detector.lib.model.faster_rcnn.resnet import resnet as detector_resnet 
++from frankmocap.detectors.hand_object_detector.lib.model.rpn.bbox_transform import clip_boxes
++from frankmocap.detectors.hand_object_detector.lib.model.roi_layers import nms # might raise segmentation fault at the end of program
++from frankmocap.detectors.hand_object_detector.lib.model.rpn.bbox_transform import bbox_transform_inv
++from frankmocap.detectors.hand_object_detector.lib.model.utils.blob import im_list_to_blob
++from frankmocap.detectors.hand_object_detector.lib.model.faster_rcnn.resnet import resnet as detector_resnet 
+ 
+ 
+ class Third_View_Detector(BodyPoseEstimator):
+diff --git a/renderer/glViewer.py b/renderer/glViewer.py
+index f6c1c85..79dbe91 100644
+--- a/renderer/glViewer.py
++++ b/renderer/glViewer.py
+@@ -32,7 +32,7 @@ import time
+ #from time import time
+ 
+ import pickle
+-#import cPickle as pickle
++#import _pickle as pickle
+ # import _pickle as pickle
+ 
+ 
+diff --git a/renderer/p3d_renderer.py b/renderer/p3d_renderer.py
+index 789f01f..e045b4f 100644
+--- a/renderer/p3d_renderer.py
++++ b/renderer/p3d_renderer.py
+@@ -13,17 +13,54 @@ from pytorch3d.renderer.mesh import Textures
+ from pytorch3d.renderer import (
+     PerspectiveCameras,
+     FoVOrthographicCameras,
+-    PointLights, 
++    PointLights,
+     RasterizationSettings, 
+     MeshRenderer, 
+     BlendParams,
+     MeshRasterizer,  
+     SoftPhongShader,
+ )
++from pytorch3d.renderer.utils import TensorProperties
++from typing import Union
++Device = Union[str, torch.device]
++
++class AmbientLights(TensorProperties):
++    """
++    A light object representing the same color of light everywhere.
++    By default, this is white, which effectively means lighting is
++    not used in rendering.
++    """
++
++    def __init__(self, *, ambient_color=None, device: Device = "cpu") -> None:
++        """
++        If ambient_color is provided, it should be a sequence of
++        triples of floats.
++        Args:
++            ambient_color: RGB color
++            device: Device (as str or torch.device) on which the tensors should be located
++        The ambient_color if provided, should be
++            - 3 element tuple/list or list of lists
++            - torch tensor of shape (1, 3)
++            - torch tensor of shape (N, 3)
++        """
++        if ambient_color is None:
++            ambient_color = ((1.0, 1.0, 1.0),)
++        super().__init__(ambient_color=ambient_color, device=device)
++
++    def clone(self):
++        other = self.__class__(device=self.device)
++        return super().clone(other)
++
++    def diffuse(self, normals, points) -> torch.Tensor:
++        return torch.zeros_like(points)
++
++    def specular(self, normals, points, camera_position, shininess) -> torch.Tensor:
++        return torch.zeros_like(points)
++        
+ 
+ class Pytorch3dRenderer(object):
+ 
+-    def __init__(self, img_size, mesh_color):
++    def __init__(self, img_size, mesh_color, ambient=False):
+         self.device = torch.device("cuda:0")
+         # self.render_size = 1920
+ 
+@@ -36,31 +73,46 @@ class Pytorch3dRenderer(object):
+ 
+         # renderer for large objects, such as whole body.
+         self.render_size_large = 700
+-        lights = PointLights(
+-            ambient_color = [[1.0, 1.0, 1.0],],
+-            diffuse_color = [[1.0, 1.0, 1.0],],
+-            device=self.device, location=[[1.0, 1.0, -30]])
++        if ambient == False:
++            lights = PointLights(
++                ambient_color = [[1.0, 1.0, 1.0],],
++                diffuse_color = [[1.0, 1.0, 1.0],],
++                device=self.device, location=[[1.0, 1.0, -30]])
++        else:
++            lights = AmbientLights(
++                ambient_color = [[1.0, 1.0, 1.0],],
++                device=self.device
++            )
+         self.renderer_large = self.__get_renderer(self.render_size_large, lights)
+ 
+         # renderer for small objects, such as whole body.
+         self.render_size_medium = 400
+-        lights = PointLights(
+-            ambient_color = [[0.5, 0.5, 0.5],],
+-            diffuse_color = [[0.5, 0.5, 0.5],],
+-            device=self.device, location=[[1.0, 1.0, -30]])
++        if ambient == False:
++            lights = PointLights(
++                ambient_color = [[0.5, 0.5, 0.5],],
++                diffuse_color = [[0.5, 0.5, 0.5],],
++                device=self.device, location=[[1.0, 1.0, -30]])
++        else:
++            lights = AmbientLights(
++                ambient_color = [[0.5, 0.5, 0.5],],
++                device=self.device
++            )
+         self.renderer_medium = self.__get_renderer(self.render_size_medium, lights)
+ 
+-
+         # renderer for small objects, such as whole body.
+         self.render_size_small = 200
+-        lights = PointLights(
+-            ambient_color = [[0.5, 0.5, 0.5],],
+-            diffuse_color = [[0.5, 0.5, 0.5],],
+-            device=self.device, location=[[1.0, 1.0, -30]])
++        if ambient == False:
++            lights = PointLights(
++                ambient_color = [[0.5, 0.5, 0.5],],
++                diffuse_color = [[0.5, 0.5, 0.5],],
++                device=self.device, location=[[1.0, 1.0, -30]])
++        else:
++            lights = AmbientLights(
++                ambient_color = [[0.5, 0.5, 0.5], ],
++                device=self.device
++            )
+         self.renderer_small = self.__get_renderer(self.render_size_small, lights)
+ 
+-
+-
+     def __get_renderer(self, render_size, lights):
+ 
+         cameras = FoVOrthographicCameras(
+@@ -95,32 +147,33 @@ class Pytorch3dRenderer(object):
+         )
+ 
+         return renderer
+-    
+ 
+-    def render(self, verts, faces, bg_img):
+-        verts = verts.copy()
+-        faces = faces.copy()
++    def render(self, verts_body, faces_body, verts_garment, faces_garment, bg_img, texture_rgb=None):
++        verts_body = verts_body.copy()
++        faces_body = faces_body.copy()
++        verts_garment = verts_garment.copy()
++        faces_garment = faces_garment.copy()
+ 
+         # bbox for verts
+-        x0 = int(np.min(verts[:, 0]))
+-        x1 = int(np.max(verts[:, 0]))
+-        y0 = int(np.min(verts[:, 1]))
+-        y1 = int(np.max(verts[:, 1]))
++        x0 = int(np.min(verts_body[:, 0]))
++        x1 = int(np.max(verts_body[:, 0]))
++        y0 = int(np.min(verts_body[:, 1]))
++        y1 = int(np.max(verts_body[:, 1]))
+         width = x1 - x0
+         height = y1 - y0
+ 
+         bbox_size = max(height, width)
+         if bbox_size <= self.render_size_small:
+-            # print("Using small size renderer")
++            print("Using small size renderer")
+             render_size = self.render_size_small
+             renderer = self.renderer_small
+         else:
+             if bbox_size <= self.render_size_medium:
+-                # print("Using medium size renderer")
++                print("Using medium size renderer")
+                 render_size = self.render_size_medium
+                 renderer = self.renderer_medium
+             else:
+-                # print("Using large size renderer")
++                print("Using large size renderer")
+                 render_size = self.render_size_large
+                 renderer = self.renderer_large
+         
+@@ -132,41 +185,72 @@ class Pytorch3dRenderer(object):
+         y1 = min(self.img_size, y1+margin)
+ 
+         # move verts to be in the bbox
+-        verts[:, 0] -= x0
+-        verts[:, 1] -= y0
++        verts_body[:, 0] -= x0
++        verts_body[:, 1] -= y0
++        
++        verts_garment[:, 0] -= x0
++        verts_garment[:, 1] -= y0
+ 
+         # normalize verts to (-1, 1)
+         bbox_size = max(y1-y0, x1-x0)
+         half_size = bbox_size / 2
+-        verts[:, 0] = (verts[:, 0] - half_size) / half_size
+-        verts[:, 1] = (verts[:, 1] - half_size) / half_size
++        verts_body[:, 0] = (verts_body[:, 0] - half_size) / half_size
++        verts_body[:, 1] = (verts_body[:, 1] - half_size) / half_size
++        
++        verts_garment[:, 0] = (verts_garment[:, 0] - half_size) / half_size
++        verts_garment[:, 1] = (verts_garment[:, 1] - half_size) / half_size
+ 
+         # the coords of pytorch-3d is (1, 1) for upper-left and (-1, -1) for lower-right
+         # so need to multiple minus for vertices
+-        verts[:, :2] *= -1
++        verts_body[:, :2] *= -1
++        verts_garment[:, :2] *= -1
+ 
+         # shift verts along the z-axis
+-        verts[:, 2] /= 112
+-        verts[:, 2] += 5
++        verts_body[:, 2] /= 112
++        verts_body[:, 2] += 5
++        
++        verts_garment[:, 2] /= 112
++        verts_garment[:, 2] += 5
+ 
+-        verts_tensor = torch.from_numpy(verts).float().unsqueeze(0).cuda()
+-        faces_tensor = torch.from_numpy(faces.copy()).long().unsqueeze(0).cuda()
++        verts_tensor_b = torch.from_numpy(verts_body).float().unsqueeze(0).cuda()
++        faces_tensor_b = torch.from_numpy(faces_body.copy()).long().unsqueeze(0).cuda()
++        
++        verts_tensor_g = torch.from_numpy(verts_garment).float().unsqueeze(0).cuda()
++        faces_tensor_g = torch.from_numpy(faces_garment.copy()).long().unsqueeze(0).cuda()
+ 
+         # set color
+-        mesh_color = self.mesh_color.repeat(1, verts.shape[0], 1)
+-        textures = Textures(verts_rgb = mesh_color)
++        mesh_color = self.mesh_color.repeat(1, verts_body.shape[0], 1)
++        textures_b = Textures(verts_rgb=mesh_color)
++        textures_g = Textures(verts_rgb = torch.from_numpy(texture_rgb).float().to(self.device))
+ 
+         # rendering
+-        mesh = Meshes(verts=verts_tensor, faces=faces_tensor, textures=textures)
++        mesh_body = Meshes(verts=verts_tensor_b, faces=faces_tensor_b, textures=textures_b)
++        mesh_garment = Meshes(verts=verts_tensor_g, faces=faces_tensor_g, textures=textures_g)
++
++        # create z-mask
++        fragments_body = renderer.rasterizer(mesh_body)
++        fragments_garment = renderer.rasterizer(mesh_garment)
+ 
++        z_body = fragments_body.zbuf.squeeze(3).squeeze(0)
++        z_garment = fragments_garment.zbuf.squeeze(3).squeeze(0)
++
++        eps = 0.1
++        mask = (z_garment < z_body+eps).cpu().numpy()
++        mask = np.repeat(mask[:, :, np.newaxis], 4, axis=2)
++        # print('mask:', mask.shape)
++        
+         # blending rendered mesh with background image
+-        rend_img = renderer(mesh)
++        rend_img = renderer(mesh_garment)
++        # print('rend_img:', rend_img.shape)
+         rend_img = rend_img[0].cpu().numpy()
+ 
++        rend_img = rend_img * mask
+ 
+         scale_ratio = render_size / bbox_size
+         img_size_new = int(self.img_size * scale_ratio)
++        # print('bg_img:', bg_img.shape)
+         bg_img_new = cv2.resize(bg_img, (img_size_new, img_size_new))
++        # print('bg_img_new:', bg_img_new.shape)
+ 
+         x0 = max(int(x0 * scale_ratio), 0)
+         y0 = max(int(y0 * scale_ratio), 0)
+@@ -185,15 +269,15 @@ class Pytorch3dRenderer(object):
+ 
+         alpha = rend_img[:, :, 3:4]
+         alpha[alpha>0] = 1.0
+-        
+ 
+-        rend_img = rend_img[:, :, :3] 
++
++        rend_img = rend_img[:, :, :3]
+         maxColor = rend_img.max()
+         rend_img *= 255 /maxColor #Make sure <1.0
+         rend_img = rend_img[:, :, ::-1]
+ 
+         res_img = alpha * rend_img + (1.0 - alpha) * bg_img_new
+-
++        # print('res_img:', res_img.shape)
+         res_img = cv2.resize(res_img, (self.img_size, self.img_size))
+ 
+-        return res_img
+\ No newline at end of file
++        return res_img
+diff --git a/renderer/screen_free_visualizer.py b/renderer/screen_free_visualizer.py
+index 5e0e2a7..c67f937 100644
+--- a/renderer/screen_free_visualizer.py
++++ b/renderer/screen_free_visualizer.py
+@@ -53,21 +53,43 @@ class Visualizer(object):
+                 mesh_color=colors['light_purple'])
+ 
+ 
+-    def __render_pred_verts(self, img_original, pred_mesh_list):
++    def __render_pred_verts(self, img_original, pred_mesh_list_body, pred_mesh_list_garment, texture_rgb):
+         assert max(img_original.shape) <= self.input_size, \
+             f"Currently, we donlt support images size larger than:{self.input_size}"
++        
++        mesh_body = pred_mesh_list_body[0]
++        mesh_garment = pred_mesh_list_garment[0]
++
++        pred_mesh_list = [mesh_body, mesh_garment]
+ 
+         res_img = img_original.copy()
+         rend_img = np.ones((self.input_size, self.input_size, 3))
++        mask = np.ones((self.input_size, self.input_size, 3))
+         h, w = img_original.shape[:2]
+         rend_img[:h, :w, :] = img_original
++        mask[:h, :w, :] = img_original
+ 
+-        for mesh in pred_mesh_list:
+-            verts = mesh['vertices']
+-            faces = mesh['faces']
+-            rend_img = self.renderer.render(verts, faces, rend_img)
++        verts_body = mesh_body['vertices']
++        faces_body = mesh_body['faces']
++        verts_garment = mesh_garment['vertices']
++        faces_garment = mesh_garment['faces']
++
++        rend_img = self.renderer.render(verts_body, faces_body, verts_garment, faces_garment, rend_img, texture_rgb)
++        
++        #self.renderer = Pytorch3dRenderer(
++        #    img_size=self.input_size, 
++        #    mesh_color=colors['light_gray'],
++        #    ambient=True)
++        #mask = self.renderer.render(verts_garment, faces_garment, rend_img)
++
++        #self.renderer = Pytorch3dRenderer(
++        #    img_size=self.input_size, 
++        #    mesh_color=colors['light_purple'],
++        #    ambient=True)
++        #mask = self.renderer.render(verts_body, faces_body, mask)
+ 
+         res_img = rend_img[:h, :w, :]
++        #res_img = mask[:h, :w, :]
+         return res_img
+ 
+ 
+@@ -77,10 +99,12 @@ class Visualizer(object):
+         body_bbox_list = None,
+         body_pose_list = None,
+         raw_hand_bboxes = None,
+-        pred_mesh_list = None,
++        pred_mesh_list_body = None,
++        pred_mesh_list_garment = None,
+         vis_raw_hand_bbox = True,
+         vis_body_pose = True,
+         vis_hand_bbox = True,
++        texture_rgb = None,
+     ):
+         # init
+         res_img = input_img.copy()
+@@ -104,8 +128,8 @@ class Visualizer(object):
+             res_img = draw_hand_bbox(res_img, hand_bbox_list)
+         
+         # render predicted meshes
+-        if pred_mesh_list is not None:
+-            rend_img = self.__render_pred_verts(input_img, pred_mesh_list)
++        if (pred_mesh_list_body is not None) and (pred_mesh_list_garment is not None):
++            rend_img = self.__render_pred_verts(input_img, pred_mesh_list_body, pred_mesh_list_garment, texture_rgb)
+             res_img = np.concatenate((res_img, rend_img), axis=1)
+             # res_img = rend_img
+         

@@ -1,0 +1,425 @@
+diff --git a/dress_SMPL.py b/dress_SMPL.py
+index 3709159..f2fab83 100755
+--- a/dress_SMPL.py
++++ b/dress_SMPL.py
+@@ -11,15 +11,15 @@ Shout out to Chaitanya for intersection removal code
+ 
+ from psbody.mesh import Mesh, MeshViewers
+ import numpy as np
+-import cPickle as pkl
+-from utils.smpl_paths import SmplPaths
+-from lib.ch_smpl import Smpl
+-from utils.interpenetration_ind import remove_interpenetration_fast
++import _pickle as pkl
++from MultiGarmentNetwork.utils.smpl_paths import SmplPaths
++from MultiGarmentNetwork.lib.ch_smpl import Smpl
++from MultiGarmentNetwork.utils.interpenetration_ind import remove_interpenetration_fast
+ from os.path import join, split
+ from glob import glob
+ 
+ def load_smpl_from_file(file):
+-    dat = pkl.load(open(file))
++    dat = pkl.load(open(file, 'rb') , encoding='latin1')
+     dp = SmplPaths(gender=dat['gender'])
+     smpl_h = Smpl(dp.get_hres_smpl_model_data())
+ 
+@@ -29,12 +29,12 @@ def load_smpl_from_file(file):
+ 
+     return smpl_h
+ 
+-def pose_garment(garment, vert_indices, smpl_params):
++def pose_garment(garment, vert_indices, smpl_params, dpghsmd):
+     '''
+     :param smpl_params: dict with pose, betas, v_template, trans, gender
+     '''
+     dp = SmplPaths(gender=smpl_params['gender'])
+-    smpl = Smpl(dp.get_hres_smpl_model_data() )
++    smpl = Smpl(dpghsmd)
+     smpl.pose[:] = 0
+     smpl.betas[:] = smpl_params['betas']
+     # smpl.v_template[:] = smpl_params['v_template']
+@@ -59,7 +59,7 @@ def retarget(garment_mesh, src, tgt):
+     tgt_garment = garment_mesh.v - src.v[verts] + tgt.v[verts]
+     return Mesh(tgt_garment, garment_mesh.f)
+ 
+-def dress(smpl_tgt, body_src, garment, vert_inds, garment_tex = None):
++def dress(smpl_tgt, body_src, garment, vert_inds, garment_tex = None, dpghsmd = None):
+     '''
+     :param smpl: SMPL in the output pose
+     :param garment: garment mesh in t-pose
+@@ -77,8 +77,8 @@ def dress(smpl_tgt, body_src, garment, vert_inds, garment_tex = None):
+     ret = retarget(garment, body_src, body_tgt)
+ 
+     ## Re-pose
+-    ret_posed = pose_garment(ret, vert_inds, tgt_params)
+-    body_tgt_posed = pose_garment(body_tgt, range(len(body_tgt.v)), tgt_params)
++    ret_posed = pose_garment(ret, vert_inds, tgt_params, dpghsmd)
++    body_tgt_posed = pose_garment(body_tgt, range(len(body_tgt.v)), tgt_params, dpghsmd)
+ 
+     ## Remove intersections
+     ret_posed_interp = remove_interpenetration_fast(ret_posed, body_tgt_posed)
+@@ -88,7 +88,7 @@ def dress(smpl_tgt, body_src, garment, vert_inds, garment_tex = None):
+ 
+     return ret_posed_interp
+ 
+-path = '/BS/bharat/work/MGN_release/Multi-Garment_dataset/'
++path = 'Multi-Garment_dataset/'
+ all_scans = glob(path + '*')
+ garment_classes = ['Pants', 'ShortPants', 'ShirtNoCoat', 'TShirtNoCoat', 'LongCoat']
+ gar_dict = {}
+@@ -101,8 +101,8 @@ if __name__ == '__main__':
+     smpl = Smpl(dp.get_hres_smpl_model_data())
+ 
+     ## This file contains correspondances between garment vertices and smpl body
+-    fts_file = 'assets/garment_fts.pkl'
+-    vert_indices, fts = pkl.load(open(fts_file))
++    fts_file = 'MultiGarmentNetwork/assets/garment_fts.pkl'
++    vert_indices, fts = pkl.load(open(fts_file, 'rb') , encoding='latin1')
+     fts['naked'] = ft
+ 
+     ## Choose any garmet type as source
+diff --git a/lib/ch_smpl.py b/lib/ch_smpl.py
+index 0ccc587..e2a9e6a 100755
+--- a/lib/ch_smpl.py
++++ b/lib/ch_smpl.py
+@@ -3,14 +3,14 @@
+ 
+ import numpy as np
+ import chumpy as ch
+-import cPickle as pkl
++import _pickle as pkl
+ import scipy.sparse as sp
+ from chumpy.ch import Ch
+-from posemapper import posemap, Rodrigues
+-from serialization import backwards_compatibility_replacements
++from .posemapper import posemap, Rodrigues
++from .serialization import backwards_compatibility_replacements
+ 
+-from lib.geometry import laplacian, get_hres
+-from lib.ch import sp_dot
++from MultiGarmentNetwork.lib.geometry import laplacian, get_hres
++from MultiGarmentNetwork.lib.ch import sp_dot
+ 
+ 
+ class Smpl(Ch):
+@@ -26,7 +26,7 @@ class Smpl(Ch):
+     def on_changed(self, which):
+         if 'model' in which:
+             if not isinstance(self.model, dict):
+-                dd = pkl.load(open(self.model))
++                dd = pkl.load(open(self.model, 'rb') , encoding='latin1')
+             else:
+                 dd = self.model
+ 
+@@ -128,7 +128,7 @@ class Smpl(Ch):
+ 
+ 
+ if __name__ == '__main__':
+-    from utils.smpl_paths import SmplPaths
++    from MultiGarmentNetwork.utils.smpl_paths import SmplPaths
+ 
+     dp = SmplPaths(gender='neutral')
+ 
+diff --git a/lib/lbs.py b/lib/lbs.py
+index 0ec54f8..ff29b99 100644
+--- a/lib/lbs.py
++++ b/lib/lbs.py
+@@ -13,11 +13,11 @@ defines the effect of bones and blendshapes on the vertices of the template mesh
+ Modules included:
+ - global_rigid_transformation:
+   computes global rotation & translation of the model
+-- verts_core: [overloaded function inherited from verts.verts_core]
++- verts_core: [overloaded function inherited from .verts.verts_core]
+   computes the blending of joint-influences for each vertex based on type of skinning
+ '''
+ 
+-from posemapper import posemap
++from .posemapper import posemap
+ import chumpy
+ import numpy as np
+ 
+@@ -29,7 +29,7 @@ def global_rigid_transformation(pose, J, kintree_table, xp):
+     parent = {i: id_to_col[kintree_table[0, i]] for i in range(1, kintree_table.shape[1])}
+ 
+     if xp == chumpy:
+-        from posemapper import Rodrigues
++        from .posemapper import Rodrigues
+         rodrigues = lambda x: Rodrigues(x)
+     else:
+         import cv2
+diff --git a/lib/serialization.py b/lib/serialization.py
+index 54edb4b..f9bd7e9 100644
+--- a/lib/serialization.py
++++ b/lib/serialization.py
+@@ -16,11 +16,11 @@ Modules included:
+   loads the SMPL model from a given file location (i.e. a .pkl file location),
+   or a dictionary object.
+ '''
+-import cPickle as pickle
++import _pickle as pickle
+ import numpy as np
+ import chumpy as ch
+ from chumpy.ch import MatVecMult
+-from verts import verts_core
++from .verts import verts_core
+ 
+ def backwards_compatibility_replacements(dd):
+     # replacements
+diff --git a/lib/verts.py b/lib/verts.py
+index 2b3096c..10d9bb1 100644
+--- a/lib/verts.py
++++ b/lib/verts.py
+@@ -19,8 +19,8 @@ Modules included:
+ '''
+ 
+ import chumpy
+-import lbs
+-from posemapper import posemap
++from . import lbs
++from .posemapper import posemap
+ import scipy.sparse as sp
+ from chumpy.ch import MatVecMult
+ 
+diff --git a/mesh/geometry.py b/mesh/geometry.py
+index b898821..2ebfa1a 100755
+--- a/mesh/geometry.py
++++ b/mesh/geometry.py
+@@ -181,7 +181,7 @@ if __name__ == "__main__":
+     # m1 = Mesh(filename='assets/sphube.obj')
+     # m1.v *= np.array([0.5, 1., 2.])
+ 
+-    from utils.smpl_paths import SmplPaths
++    from MultiGarmentNetwork.utils.smpl_paths import SmplPaths
+     smp = SmplPaths()
+     m0 = smp.get_mesh(smp.get_smpl())
+ 
+diff --git a/network/base_network.py b/network/base_network.py
+index 02669c2..61b03ca 100644
+--- a/network/base_network.py
++++ b/network/base_network.py
+@@ -1,6 +1,6 @@
+ import cv2
+ import numpy as np
+-import cPickle as pkl
++import _pickle as pkl
+ import matplotlib.pyplot as plt
+ 
+ from config_ver1 import config, NUM, IMG_SIZE, FACE
+@@ -209,7 +209,7 @@ class BaseModel(tf.keras.Model):
+             self.optimizer = tf.train.AdamOptimizer(learning_rate=self.config.train.lr)
+         else:
+             self.optimizer = tf.train.AdamOptimizer(0.001)
+-        self.vertSpread = pkl.load(open('assets/vert_spread.pkl'))
++        self.vertSpread = pkl.load(open('assets/vert_spread.pkl', 'rb') , encoding='latin1')
+         self.garmentModels = []
+ 
+     def save(self, checkpoint_path):
+diff --git a/smpl/batch_smpl.py b/smpl/batch_smpl.py
+index 31f8b79..8332fa2 100755
+--- a/smpl/batch_smpl.py
++++ b/smpl/batch_smpl.py
+@@ -12,7 +12,7 @@ from __future__ import print_function
+ 
+ import os
+ import numpy as np
+-import cPickle as pickle
++import _pickle as pickle
+ 
+ import tensorflow as tf
+ # tf.enable_eager_execution()
+diff --git a/smpl/smpl_layer.py b/smpl/smpl_layer.py
+index 87bc0af..e99ac0d 100755
+--- a/smpl/smpl_layer.py
++++ b/smpl/smpl_layer.py
+@@ -1,7 +1,7 @@
+ import tensorflow as tf
+ 
+ from batch_smpl import SMPL
+-import cPickle as pkl
++import _pickle as pkl
+ 
+ from mesh.geometry import sparse_to_tensor, sparse_dense_matmul_batch_tile
+ 
+@@ -13,7 +13,7 @@ class SmplBody25Layer(tf.keras.Model):
+         self.isHres = isHres
+         self.smpl = SMPL(model, theta_in_rodrigues, theta_is_perfect_rotmtx, isHres=isHres)
+         self.body_25_reg = sparse_to_tensor(
+-                pkl.load(open('assets/J_regressor.pkl', 'rb')).T)
++                pkl.load(open('assets/J_regressor.pkl', 'rb', 'rb') , encoding='latin1').T)
+ 
+     def joints_body25(self, v):
+         with tf.device('cpu:0'):
+diff --git a/test_network.py b/test_network.py
+index c3bbdec..1c16c56 100644
+--- a/test_network.py
++++ b/test_network.py
+@@ -9,7 +9,7 @@ Code author: Bharat
+ 
+ import tensorflow as tf
+ import numpy as np
+-import cPickle as pkl
++import _pickle as pkl
+ 
+ from network.base_network import PoseShapeOffsetModel
+ from config_ver1 import config, NUM, IMG_SIZE, FACE
+@@ -170,7 +170,7 @@ if __name__ == "__main__":
+     with open('assets/hresMapping.pkl', 'rb') as f:
+         _, faces = pkl.load(f)
+ 
+-    TEMPLATE = pkl.load(open('assets/allTemplate_withBoundaries_symm.pkl', 'rb'))
++    TEMPLATE = pkl.load(open('assets/allTemplate_withBoundaries_symm.pkl', 'rb', 'rb') , encoding='latin1')
+     pca_verts = {}
+     for garment in config.garmentKeys:
+         with open(os.path.join('assets/garment_basis_35_temp20', garment + '_param_{}_corrected.pkl'.format(config.PCA_)), 'rb') as f:
+@@ -181,7 +181,7 @@ if __name__ == "__main__":
+     m = load_model(model_dir)
+ 
+     ## Load test data
+-    dat = pkl.load(open('assets/test_data.pkl'))
++    dat = pkl.load(open('assets/test_data.pkl', 'rb') , encoding='latin1')
+ 
+     ## Get results before optimization
+     pred = get_results(m, dat)
+diff --git a/utils/smpl_paths.py b/utils/smpl_paths.py
+index 1c4e1a2..c124428 100755
+--- a/utils/smpl_paths.py
++++ b/utils/smpl_paths.py
+@@ -2,14 +2,16 @@ import os
+ import numpy as np
+ from psbody.mesh import Mesh
+ from os.path import join
+-import cPickle as pkl
+-from lib.serialization import backwards_compatibility_replacements, load_model
+-from utils.geometry import get_hres
++import _pickle as pkl
++from MultiGarmentNetwork.lib.serialization import backwards_compatibility_replacements, load_model
++from MultiGarmentNetwork.utils.geometry import get_hres
+ import scipy.sparse as sp
+ 
+ ## Set your paths here
+-SMPL_PATH = '/BS/RVH/work/data/smpl_models/neutral/basicModel_neutral_lbs_10_207_0_v1.0.0.pkl'
+-smpl_vt_ft_path = '/BS/bharat/work/MGN_final_release/assets/smpl_vt_ft.pkl'
++SMPL_PATH = 'MultiGarmentNetwork/assets/neutral_smpl.pkl'
++#SMPL_PATH = 'assets/neutral_smpl.pkl'
++smpl_vt_ft_path = 'MultiGarmentNetwork/assets/smpl_vt_ft.pkl'
++#smpl_vt_ft_path = 'assets/smpl_vt_ft.pkl'
+ 
+ class SmplPaths:
+     def __init__(self, project_dir='', exp_name='', gender='neutral', garment=''):
+@@ -35,7 +37,7 @@ class SmplPaths:
+ 
+     def get_hres_smpl_model_data(self):
+ 
+-        dd = pkl.load(open(self.get_smpl_file()))
++        dd = pkl.load(open(self.get_smpl_file(), 'rb') , encoding='latin1')
+         backwards_compatibility_replacements(dd)
+ 
+         hv, hf, mapping = get_hres(dd['v_template'], dd['f'])
+@@ -72,7 +74,7 @@ class SmplPaths:
+ 
+     @staticmethod
+     def get_vt_ft():
+-        vt, ft = pkl.load(open(smpl_vt_ft_path))
++        vt, ft = pkl.load(open(smpl_vt_ft_path, 'rb') , encoding='latin1')
+         return vt, ft
+ 
+     @staticmethod
+diff --git a/visualize_garments.py b/visualize_garments.py
+index 007a61c..330958a 100644
+--- a/visualize_garments.py
++++ b/visualize_garments.py
+@@ -9,15 +9,15 @@ import os
+ from os.path import exists, join, split
+ from glob import glob
+ import numpy as np
+-import cPickle as pkl
++import _pickle as pkl
+ from psbody.mesh import Mesh, MeshViewer, MeshViewers
+ 
+-from utils.smpl_paths import SmplPaths
+-from lib.ch_smpl import Smpl
++from MultiGarmentNetwork.utils.smpl_paths import SmplPaths
++from MultiGarmentNetwork.lib.ch_smpl import Smpl
+ from dress_SMPL import load_smpl_from_file, pose_garment
+-from utils.interpenetration_ind import remove_interpenetration_fast
++from MultiGarmentNetwork.utils.interpenetration_ind import remove_interpenetration_fast
+ 
+-path = '/BS/bharat/work/MGN_release/Multi-Garment_dataset/'
++path = '../Multi-Garment_dataset/'
+ all_scans = glob(path + '*')
+ garment_classes = ['Pants', 'ShortPants', 'ShirtNoCoat', 'TShirtNoCoat', 'LongCoat']
+ gar_dict = {}
+@@ -35,7 +35,7 @@ def visualize_garment(garment_path, with_tex = True):
+     garment_unposed.set_texture_image(join(path, 'multi_tex.jpg'))
+ 
+     ## Pose garments
+-    dat = pkl.load(open(join(path, 'registration.pkl')))
++    dat = pkl.load(open(join(path, 'registration.pkl'), 'rb') , encoding='latin1')
+     dat['gender'] = 'neutral'
+     garment_posed = pose_garment(garment_unposed, vert_indices[garment_type], dat)
+     garment_posed = remove_interpenetration_fast(garment_posed, garment_org_body)
+@@ -50,21 +50,21 @@ def visualize_garment(garment_path, with_tex = True):
+     mvs[0][2].set_background_color(np.array([1,1,1]))
+     mvs[0][1].set_background_color(np.array([1,1,1]))
+     mvs[0][0].set_background_color(np.array([1,1,1]))
+-    mvs[0][1].set_static_meshes([garment_org_body])
+-    mvs[0][2].set_static_meshes([garment_org_body, garment_posed])
+-    mvs[0][0].set_static_meshes([garment_unposed])
++    mvs[0][1].set_static_meshes([garment_org_body]); mvs[0][1].save_snapshot('garment_org_body.png', blocking=True)
++    mvs[0][2].set_static_meshes([garment_org_body, garment_posed]); mvs[0][2].save_snapshot('garment_org_body_garment_posed.png', blocking=True)
++    mvs[0][0].set_static_meshes([garment_unposed]); mvs[0][0].save_snapshot('garment_unposed.png', blocking=True)
+ 
+     return
+ 
+ if __name__ == '__main__':
+-    dp = SmplPaths()
+-    vt, ft = dp.get_vt_ft_hres()
+-    smpl = Smpl(dp.get_hres_smpl_model_data())
++#     dp = SmplPaths()
++#     vt, ft = dp.get_vt_ft_hres()
++#     smpl = Smpl(dp.get_hres_smpl_model_data())
+ 
+     ## This file contains correspondances between garment vertices and smpl body
+-    fts_file = 'assets/garment_fts.pkl'
+-    vert_indices, fts = pkl.load(open(fts_file))
+-    fts['naked'] = ft
++    fts_file = 'MultiGarmentNetwork/assets/garment_fts.pkl'
++    vert_indices, fts = pkl.load(open(fts_file, 'rb') , encoding='latin1')
++#     fts['naked'] = ft
+ 
+     ## Choose any garmet type
+     garment_type = 'Pants'
+diff --git a/visualize_scan.py b/visualize_scan.py
+index d6f2af9..3c9d903 100644
+--- a/visualize_scan.py
++++ b/visualize_scan.py
+@@ -4,24 +4,24 @@ This loads scan and visualizes segmentation and texture on it
+ import os
+ from os.path import split, join, exists
+ from glob import glob
+-import cPickle as pkl
++import _pickle as pkl
+ from shutil import copyfile
+ from psbody.mesh import Mesh, MeshViewer
+ import numpy as np
+ import cv2
+ 
+ if __name__ == '__main__':
+-    path = '/BS/bharat/work/MGN_release/Multi-Garment_dataset/125611508622317'
++    path = '../Multi-Garment_dataset/125611508622317'
+ 
+     scan = Mesh(filename=join(path, 'scan.obj'))
+     seg = np.load(join(path, 'scan_labels.npy'))
+     tex_file = join(path, 'scan_tex.jpg')
+ 
+     scan.set_texture_image(tex_file)
+-    scan.show()
++    scan.show().save_snapshot('scan.png', blocking=True)
+ 
+     scan2 = Mesh(filename=join(path, 'scan.obj'))
+     scan2.set_vertex_colors_from_weights(seg.reshape(-1,))
+-    scan2.show()
++    scan2.show().save_snapshot('scan2.png', blocking=True)
+ 
+     print('Done')
+\ No newline at end of file
